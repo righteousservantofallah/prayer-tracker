@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>متتبع الصلاة</title>
+<meta name="theme-color" content="#FFFFFF">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<script>
+  try { document.documentElement.dataset.theme = localStorage.getItem('pt-theme') || 'system'; }
+  catch { document.documentElement.dataset.theme = 'system'; }
+</script>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#FFF;--fg:#111;--disc:#111;--num:#FFF;--done:#8E8E93;--dnum:#F2F2F7;--line:#E5E5EA;--red:#E62E2D;color-scheme:light}
+  :root[data-theme="dark"]{--bg:#000;--fg:#FFF;--disc:#48484A;--done:#2C2C2E;--dnum:#8E8E93;--line:#262628;color-scheme:dark}
+  @media (prefers-color-scheme:dark){
+    :root[data-theme="system"]{--bg:#000;--fg:#FFF;--disc:#48484A;--done:#2C2C2E;--dnum:#8E8E93;--line:#262628;color-scheme:dark}
+  }
+  body{background:var(--bg);color:var(--fg);font-family:'Noto Sans Arabic',system-ui,sans-serif;
+    padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);-webkit-tap-highlight-color:transparent;user-select:none}
+  button{touch-action:manipulation}
+  button:focus-visible{outline:2px solid var(--red);outline-offset:2px;border-radius:999px}
+</style>
+</head>
+<body class="min-h-screen">
+
+<main dir="ltr" class="mx-auto max-w-md px-4 pt-4 pb-8">
+  <header class="flex items-center justify-between pb-3 border-b" style="border-color:var(--line)">
+    <button id="theme" class="p-2 -ml-2"></button>
+    <button id="month" dir="rtl" class="text-3xl font-bold" style="color:var(--red)" title="نسخ رابط المزامنة"></button>
+  </header>
+
+  <nav class="flex items-center justify-between py-4">
+    <button id="prev" class="w-11 h-11 text-3xl" aria-label="الشهر السابق">‹</button>
+    <button id="year" class="text-2xl font-bold" style="color:var(--red)" title="الشهر الحالي"></button>
+    <button id="next" class="w-11 h-11 text-3xl" aria-label="الشهر التالي">›</button>
+  </nav>
+
+  <div id="grid" class="grid grid-cols-7 gap-x-1.5 gap-y-1"></div>
+  <div id="toast" dir="rtl" role="status" class="fixed bottom-8 inset-x-0 mx-auto w-fit max-w-[90%] rounded-full px-4 py-2 text-sm opacity-0 pointer-events-none transition-opacity" style="background:var(--fg);color:var(--bg)"></div>
+</main>
+
+<script type="module">
+/* ====== 1) PASTE YOUR FIREBASE CONFIG HERE ====== */
+const firebaseConfig = {
+  apiKey: "AIzaSyCLf9dHwQog3lUH9lr8Y7dXN8oXoqGzPyI",
+  authDomain: "prayer-tracker-d4fa4.firebaseapp.com",
+  projectId: "prayer-tracker-d4fa4",
+  storageBucket: "prayer-tracker-d4fa4.firebasestorage.app",
+  messagingSenderId: "119153671776",
+  appId: "1:119153671776:web:d6959ecec2790ea85c0d05"
+};
+/* ================================================ */
+
+const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+const PRAYERS = ['الفجر','الظهر','العصر','المغرب','العشاء'];
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const read = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const write = (k, v) => { try { localStorage.setItem(k, v); } catch { toast('تعذّر الحفظ على هذا الجهاز'); } };
+
+let toastTimer;
+function toast(msg) {
+  $('toast').textContent = msg;
+  $('toast').style.opacity = 1;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').style.opacity = 0, 2200);
+}
+
+/* Secret sync key: URL hash first, then this device, else a new one */
+const fromHash = location.hash.match(/k=([a-f0-9]{32})/)?.[1];
+const key = fromHash || read('pt-key') ||
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+write('pt-key', key);
+history.replaceState(null, '', '#k=' + key);
+addEventListener('hashchange', () => location.reload());
+
+/* Data: { "2026-10": { "09": { n: 4, t: timestamp } } } */
+let data = {};
+try { data = JSON.parse(read('pt-data:' + key)) || {}; } catch {}
+const save = () => write('pt-data:' + key, JSON.stringify(data));
+
+let view = new Date();
+view.setDate(1);
+const monthId = () => `${view.getFullYear()}-${pad(view.getMonth() + 1)}`;
+
+function render() {
+  const y = view.getFullYear(), m = view.getMonth(), id = monthId();
+  const last = new Date(view); last.setMonth(m + 1, 0);
+  const now = new Date();
+  const isThisMonth = y === now.getFullYear() && m === now.getMonth();
+  $('month').textContent = MONTHS[m];
+  $('year').textContent = y;
+
+  let html = '';
+  for (let d = 1; d <= last.getDate(); d++) {
+    const day = pad(d), n = data[id]?.[day]?.n || 0;
+    const today = isThisMonth && d === now.getDate();
+    const label = n < 5 && (n > 0 || today) ? PRAYERS[n] : '';
+    const ring = n === 0 ? '' :
+      (n < 5 ? '<circle cx="22" cy="22" r="20.5" fill="none" stroke="var(--line)" stroke-width="2.5"/>' : '') +
+      `<circle cx="22" cy="22" r="20.5" fill="none" stroke="var(--red)" stroke-width="2.5" transform="rotate(-90 22 22)"
+        ${n < 5 ? `pathLength="100" stroke-dasharray="${n * 20} 100" stroke-linecap="round"` : ''}/>`;
+    html += `<button data-day="${day}" class="flex flex-col items-center min-w-0"
+        aria-label="${d} ${MONTHS[m]}: ${n} من 5" ${today ? 'aria-current="date"' : ''}>
+      <svg viewBox="0 0 44 44" class="w-full max-w-[46px]">
+        ${ring}
+        <circle cx="22" cy="22" r="${n ? 17 : 20}" fill="var(--${n === 5 ? 'done' : 'disc'})"/>
+        <text x="22" y="27" text-anchor="middle" font-size="14" font-weight="500" fill="var(--${n === 5 ? 'dnum' : 'num'})">${day}</text>
+      </svg>
+      <span dir="rtl" class="h-4 text-[11px] leading-4" style="color:var(--red)">${label}</span>
+    </button>`;
+  }
+  $('grid').innerHTML = html;
+}
+
+/* Tap: 0 → 1 → 2 → 3 → 4 → 5 → 0 */
+$('grid').addEventListener('click', e => {
+  const day = e.target.closest('[data-day]')?.dataset.day;
+  if (!day) return;
+  const id = monthId();
+  const month = data[id] ||= {};
+  month[day] = { n: ((month[day]?.n || 0) + 1) % 6, t: Date.now() };
+  save(); render();
+  $('grid').querySelector(`[data-day="${day}"]`).focus({ preventScroll: true });
+  push(id, { [day]: month[day] });
+});
+
+function go(step) {
+  view.setMonth(view.getMonth() + step);
+  render(); watch();
+}
+$('prev').onclick = () => go(-1);
+$('next').onclick = () => go(1);
+$('year').onclick = () => { view = new Date(); view.setDate(1); go(0); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+setInterval(render, 60000);
+
+/* Tap the month name to copy your private sync link */
+$('month').onclick = async () => {
+  try { await navigator.clipboard.writeText(location.href); toast('تم نسخ رابط المزامنة، لا تشاركه مع أحد'); }
+  catch { prompt('رابط المزامنة الخاص بك', location.href); }
+};
+
+/* Theme: system → light → dark */
+const THEMES = ['system', 'light', 'dark'];
+const ICONS = {
+  system: '<circle cx="12" cy="12" r="5"/><path d="M12 7a5 5 0 0 1 0 10z" fill="currentColor"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4 4l2 2M18 18l2 2M4 20l2-2M18 6l2-2"/>',
+  light: '<circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4 4l2 2M18 18l2 2M4 20l2-2M18 6l2-2"/>',
+  dark: '<path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11z"/>'
+};
+const NAMES = { system: 'حسب النظام', light: 'فاتح', dark: 'داكن' };
+const media = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $('theme').innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${ICONS[t]}</svg>`;
+  $('theme').setAttribute('aria-label', 'المظهر: ' + NAMES[t]);
+  const dark = t === 'dark' || (t === 'system' && media.matches);
+  document.querySelector('meta[name=theme-color]').content = dark ? '#000000' : '#FFFFFF';
+}
+$('theme').onclick = () => {
+  const next = THEMES[(THEMES.indexOf(document.documentElement.dataset.theme) + 1) % 3];
+  write('pt-theme', next); applyTheme(next); toast(NAMES[next]);
+};
+media.addEventListener('change', () => applyTheme(document.documentElement.dataset.theme));
+
+/* PWA: icon and manifest generated inline */
+const canvas = document.createElement('canvas');
+canvas.width = canvas.height = 512;
+const c = canvas.getContext('2d');
+c.fillStyle = '#000'; c.fillRect(0, 0, 512, 512);
+c.strokeStyle = '#E62E2D'; c.lineWidth = 36; c.beginPath(); c.arc(256, 256, 150, 0, Math.PI * 2); c.stroke();
+c.fillStyle = '#FFF'; c.beginPath(); c.arc(256, 256, 100, 0, Math.PI * 2); c.fill();
+const icon = canvas.toDataURL('image/png');
+const base = location.href.split('#')[0];
+const manifest = {
+  name: 'متتبع الصلاة', short_name: 'صلاتي', lang: 'ar',
+  start_url: base + '#k=' + key, scope: new URL('./', base).href,
+  display: 'standalone', background_color: '#000000', theme_color: '#000000',
+  icons: [{ src: icon, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }]
+};
+for (const [rel, href] of [
+  ['manifest', 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(manifest))],
+  ['icon', icon], ['apple-touch-icon', icon]
+]) document.head.append(Object.assign(document.createElement('link'), { rel, href }));
+
+/* Offline start-up (needs the small optional sw.js next to this file) */
+navigator.serviceWorker?.register('sw.js').catch(() => {});
+
+/* Firebase real-time sync (skipped until configured) */
+let fs, db, unsubscribe, watched;
+const ref = id => fs.doc(db, 'trackers', key, 'months', id);
+
+function push(id, changes) {
+  if (db) fs.setDoc(ref(id), changes, { merge: true }).catch(() => toast('تعذّرت المزامنة'));
+}
+
+function watch() {
+  const id = monthId();
+  if (!db || id === watched) return;
+  unsubscribe?.();
+  watched = id;
+  unsubscribe = fs.onSnapshot(ref(id), { includeMetadataChanges: true }, snap => {
+    const remote = snap.data() || {}, local = data[id] ||= {};
+    let changed = false;
+    for (const [d, v] of Object.entries(remote))
+      if (!local[d] || v.t > local[d].t) { local[d] = v; changed = true; }
+    if (!snap.metadata.fromCache) {   // send anything newer on this device
+      const newer = Object.fromEntries(Object.entries(local).filter(([d, v]) => !remote[d] || v.t > remote[d].t));
+      if (Object.keys(newer).length) push(id, newer);
+    }
+    if (changed) { save(); render(); }
+  }, () => { watched = null; toast('تعذّرت المزامنة، تحقق من قواعد Firestore'); });
+}
+
+async function connect() {
+  if (firebaseConfig.apiKey.startsWith('PASTE')) return;
+  try {
+    const sdk = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-';
+    const [app, store] = await Promise.all([import(sdk + 'app.js'), import(sdk + 'firestore.js')]);
+    fs = store;
+    db = fs.initializeFirestore(app.initializeApp(firebaseConfig), {
+      localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() })
+    });
+    watch();
+  } catch {
+    addEventListener('online', () => location.reload(), { once: true });
+  }
+}
+
+applyTheme(document.documentElement.dataset.theme);
+render();
+connect();
+</script>
+</body>
+</html>
