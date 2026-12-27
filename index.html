@@ -29,7 +29,11 @@
 
 <main dir="ltr" class="mx-auto max-w-md px-4 pt-4 pb-8">
   <header class="flex items-center justify-between pb-3 border-b" style="border-color:var(--line)">
-    <button id="theme" class="p-2 -ml-2"></button>
+    <div class="flex items-center -ml-2">
+      <button id="theme" class="p-2"></button>
+      <button id="range" class="p-2" aria-label="تحديد فترة" title="تحديد فترة"></button>
+      <button id="latest" class="p-2" aria-label="آخر يوم مسجّل" title="آخر يوم مسجّل"></button>
+    </div>
     <button id="month" dir="rtl" class="text-3xl font-bold" style="color:var(--red)" title="نسخ رابط المزامنة"></button>
   </header>
 
@@ -42,6 +46,17 @@
   <div id="grid" class="grid grid-cols-7 gap-x-1.5 gap-y-1"></div>
   <div id="toast" dir="rtl" role="status" class="fixed bottom-8 inset-x-0 mx-auto w-fit max-w-[90%] rounded-full px-4 py-2 text-sm opacity-0 pointer-events-none transition-opacity" style="background:var(--fg);color:var(--bg)"></div>
 </main>
+
+<dialog id="dlg" dir="rtl" class="m-auto w-[90%] max-w-xs rounded-2xl p-5 border" style="background:var(--bg);color:var(--fg);border-color:var(--line)">
+  <h2 class="font-bold text-lg mb-3" style="color:var(--red)">تحديد فترة</h2>
+  <label class="block text-sm mb-3">من<input id="from" type="date" class="block w-full mt-1 p-2 rounded-lg border bg-transparent" style="border-color:var(--line)"></label>
+  <label class="block text-sm mb-4">إلى<input id="to" type="date" class="block w-full mt-1 p-2 rounded-lg border bg-transparent" style="border-color:var(--line)"></label>
+  <button id="fill" class="w-full rounded-full py-2 font-bold text-white" style="background:var(--red)">تسجيل كل الصلوات</button>
+  <div class="flex justify-between mt-3 text-sm">
+    <button id="clear" class="p-2">مسح الفترة</button>
+    <button id="cancel" class="p-2">إلغاء</button>
+  </div>
+</dialog>
 
 <script type="module">
 /* ====== 1) PASTE YOUR FIREBASE CONFIG HERE ====== */
@@ -194,8 +209,25 @@ navigator.serviceWorker?.register('sw.js').catch(() => {});
 let fs, db, unsubscribe, watched;
 const ref = id => fs.doc(db, 'trackers', key, 'months', id);
 
+function markMonths(ids) {
+  if (db && ids.length) fs.setDoc(ref('index'), Object.fromEntries(ids.map(id => [id, Date.now()])), { merge: true }).catch(() => {});
+}
 function push(id, changes) {
-  if (db) fs.setDoc(ref(id), changes, { merge: true }).catch(() => toast('تعذّرت المزامنة'));
+  if (!db) return;
+  fs.setDoc(ref(id), changes, { merge: true }).catch(() => toast('تعذّرت المزامنة'));
+  markMonths([id]);
+}
+
+function merge(id, snap) {
+  const remote = snap.data() || {}, local = data[id] ||= {};
+  let changed = false;
+  for (const [d, v] of Object.entries(remote))
+    if (!local[d] || v.t > local[d].t) { local[d] = v; changed = true; }
+  if (!snap.metadata.fromCache) {   // send anything newer on this device
+    const newer = Object.fromEntries(Object.entries(local).filter(([d, v]) => !remote[d] || v.t > remote[d].t));
+    if (Object.keys(newer).length) push(id, newer);
+  }
+  if (changed) { save(); render(); }
 }
 
 function watch() {
@@ -203,21 +235,24 @@ function watch() {
   if (!db || id === watched) return;
   unsubscribe?.();
   watched = id;
-  unsubscribe = fs.onSnapshot(ref(id), { includeMetadataChanges: true }, snap => {
-    const remote = snap.data() || {}, local = data[id] ||= {};
-    let changed = false;
-    for (const [d, v] of Object.entries(remote))
-      if (!local[d] || v.t > local[d].t) { local[d] = v; changed = true; }
-    if (!snap.metadata.fromCache) {   // send anything newer on this device
-      const newer = Object.fromEntries(Object.entries(local).filter(([d, v]) => !remote[d] || v.t > remote[d].t));
-      if (Object.keys(newer).length) push(id, newer);
+  unsubscribe = fs.onSnapshot(ref(id), { includeMetadataChanges: true }, snap => merge(id, snap),
+    () => { watched = null; toast('تعذّرت المزامنة، تحقق من قواعد Firestore'); });
+}
+
+const seen = {};
+function watchIndex() {
+  fs.onSnapshot(ref('index'), snap => {
+    for (const [id, t] of Object.entries(snap.data() || {})) {
+      if (seen[id] === t) continue;
+      seen[id] = t;
+      fs.getDoc(ref(id)).then(s => merge(id, s)).catch(() => delete seen[id]);
     }
-    if (changed) { save(); render(); }
-  }, () => { watched = null; toast('تعذّرت المزامنة، تحقق من قواعد Firestore'); });
+  });
+  markMonths(Object.keys(data));
 }
 
 async function connect() {
-  if (firebaseConfig.apiKey.startsWith('PASTE')) return;
+  if (firebaseConfig.apiKey.startsWith('PASTE')) return toast('المزامنة غير مفعّلة: ألصق إعدادات Firebase');
   try {
     const sdk = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-';
     const [app, store] = await Promise.all([import(sdk + 'app.js'), import(sdk + 'firestore.js')]);
@@ -226,10 +261,55 @@ async function connect() {
       localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() })
     });
     watch();
+    watchIndex();
   } catch {
     addEventListener('online', () => location.reload(), { once: true });
   }
 }
+
+/* Date range: mark or clear every day between two dates */
+const svg = p => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+$('range').innerHTML = svg('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M8 15h8"/>');
+$('latest').innerHTML = svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/>');
+$('range').onclick = () => $('dlg').showModal();
+$('cancel').onclick = () => $('dlg').close();
+
+function setRange(n) {
+  let a = Date.parse($('from').value), b = Date.parse($('to').value);
+  if (isNaN(a) || isNaN(b)) return alert('اختر تاريخ البداية والنهاية');
+  if (a > b) [a, b] = [b, a];
+  const count = (b - a) / 864e5 + 1;
+  if (count > 20000) return alert('الفترة طويلة جدًا، تحقق من السنة');
+  if (!confirm(`${n ? 'تسجيل كل الصلوات' : 'مسح الصلوات'} في ${count} يوم؟`)) return;
+  const t = Date.now(), changes = {};
+  for (let x = a; x <= b; x += 864e5) {
+    const iso = new Date(x).toISOString().slice(0, 10);
+    const id = iso.slice(0, 7), day = iso.slice(8);
+    if (!n && !data[id]?.[day]?.n && !db) continue;
+    (data[id] ||= {})[day] = (changes[id] ||= {})[day] = { n, t };
+  }
+  save(); render();
+  for (const [id, c] of Object.entries(changes)) push(id, c);
+  $('dlg').close();
+  toast('تم');
+}
+$('fill').onclick = () => setRange(5);
+$('clear').onclick = () => setRange(0);
+
+/* Jump to the most recent date that has any prayer checked */
+$('latest').onclick = () => {
+  for (const id of Object.keys(data).sort().reverse()) {
+    const day = Object.keys(data[id]).filter(d => data[id][d].n > 0).sort().pop();
+    if (!day) continue;
+    const [y, m] = id.split('-').map(Number);
+    view.setFullYear(y, m - 1, 1);
+    go(0);
+    $('grid').querySelector(`[data-day="${day}"]`).animate(
+      [{ transform: 'scale(1)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 500, iterations: 2 });
+    return;
+  }
+  toast('لا توجد صلوات مسجّلة بعد');
+};
 
 applyTheme(document.documentElement.dataset.theme);
 render();
