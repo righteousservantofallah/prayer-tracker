@@ -30,6 +30,7 @@
 <main dir="ltr" class="mx-auto max-w-md px-4 pt-4 pb-8">
   <header class="flex items-center justify-between pb-3 border-b" style="border-color:var(--line)">
     <div class="flex items-center -ml-2">
+      <button id="lang" class="p-2 text-sm font-bold"></button>
       <button id="theme" class="p-2"></button>
       <button id="range" class="p-2" aria-label="تحديد فترة" title="تحديد فترة"></button>
       <button id="latest" class="p-2" aria-label="آخر يوم مسجّل" title="آخر يوم مسجّل"></button>
@@ -48,13 +49,13 @@
 </main>
 
 <dialog id="dlg" dir="rtl" class="m-auto w-[90%] max-w-xs rounded-2xl p-5 border" style="background:var(--bg);color:var(--fg);border-color:var(--line)">
-  <h2 class="font-bold text-lg mb-3" style="color:var(--red)">تحديد فترة</h2>
-  <label class="block text-sm mb-3">من<input id="from" type="date" class="block w-full mt-1 p-2 rounded-lg border bg-transparent" style="border-color:var(--line)"></label>
-  <label class="block text-sm mb-4">إلى<input id="to" type="date" class="block w-full mt-1 p-2 rounded-lg border bg-transparent" style="border-color:var(--line)"></label>
-  <button id="fill" class="w-full rounded-full py-2 font-bold text-white" style="background:var(--red)">تسجيل كل الصلوات</button>
+  <h2 data-en="Date range" class="font-bold text-lg mb-3" style="color:var(--red)">تحديد فترة</h2>
+  <label class="block text-sm mb-3"><span data-en="From">من</span><input id="from" type="date" class="block w-full mt-1 p-2 rounded-lg border bg-transparent" style="border-color:var(--line)"></label>
+  <label class="block text-sm mb-4"><span data-en="To">إلى</span><input id="to" type="date" class="block w-full mt-1 p-2 rounded-lg border bg-transparent" style="border-color:var(--line)"></label>
+  <button id="fill" data-en="Mark all prayers" class="w-full rounded-full py-2 font-bold text-white" style="background:var(--red)">تسجيل كل الصلوات</button>
   <div class="flex justify-between mt-3 text-sm">
-    <button id="clear" class="p-2">مسح الفترة</button>
-    <button id="cancel" class="p-2">إلغاء</button>
+    <button id="clear" data-en="Clear range" class="p-2">مسح الفترة</button>
+    <button id="cancel" data-en="Cancel" class="p-2">إلغاء</button>
   </div>
 </dialog>
 
@@ -70,12 +71,17 @@ const firebaseConfig = {
 };
 /* ================================================ */
 
-const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
-const PRAYERS = ['الفجر','الظهر','العصر','المغرب','العشاء'];
+let isEn = false; try { isEn = localStorage.getItem('pt-lang') === 'en'; } catch {}
+const MONTHS = isEn ? ['January','February','March','April','May','June','July','August','September','October','November','December']
+  : ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+const PRAYERS = isEn ? ['Fajr','Dhuhr','Asr','Maghrib','Isha'] : ['الفجر','الظهر','العصر','المغرب','العشاء'];
 const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, '0');
 const read = k => { try { return localStorage.getItem(k); } catch { return null; } };
-const write = (k, v) => { try { localStorage.setItem(k, v); } catch { toast('تعذّر الحفظ على هذا الجهاز'); } };
+const write = (k, v) => { try { localStorage.setItem(k, v); } catch { toast(L('تعذّر الحفظ على هذا الجهاز', 'Could not save on this device')); } };
+
+const lang = read('pt-lang') === 'en' ? 'en' : 'ar';
+const L = (ar, en) => lang === 'en' ? en : ar;
 
 let toastTimer;
 function toast(msg) {
@@ -120,7 +126,7 @@ function render() {
       `<circle cx="22" cy="22" r="20.5" fill="none" stroke="var(--red)" stroke-width="2.5" transform="rotate(-90 22 22)"
         ${n < 5 ? `pathLength="100" stroke-dasharray="${n * 20} 100" stroke-linecap="round"` : ''}/>`;
     html += `<button data-day="${day}" class="flex flex-col items-center min-w-0"
-        aria-label="${d} ${MONTHS[m]}: ${n} من 5" ${today ? 'aria-current="date"' : ''}>
+        aria-label="${d} ${MONTHS[m]}: ${n} ${L('من', 'of')} 5" ${today ? 'aria-current="date"' : ''}>
       <svg viewBox="0 0 44 44" class="w-full max-w-[46px]">
         ${ring}
         <circle cx="22" cy="22" r="${n ? 17 : 20}" fill="var(--${n === 5 ? 'done' : 'disc'})"/>
@@ -156,8 +162,8 @@ setInterval(render, 60000);
 
 /* Tap the month name to copy your private sync link */
 $('month').onclick = async () => {
-  try { await navigator.clipboard.writeText(location.href); toast('تم نسخ رابط المزامنة، لا تشاركه مع أحد'); }
-  catch { prompt('رابط المزامنة الخاص بك', location.href); }
+  try { await navigator.clipboard.writeText(location.href); toast(L('تم نسخ رابط المزامنة، لا تشاركه مع أحد', 'Sync link copied. Keep it private')); }
+  catch { prompt(L('رابط المزامنة الخاص بك', 'Your sync link'), location.href); }
 };
 
 /* Theme: system → light → dark */
@@ -167,12 +173,12 @@ const ICONS = {
   light: '<circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4 4l2 2M18 18l2 2M4 20l2-2M18 6l2-2"/>',
   dark: '<path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11z"/>'
 };
-const NAMES = { system: 'حسب النظام', light: 'فاتح', dark: 'داكن' };
+const NAMES = L({ system: 'حسب النظام', light: 'فاتح', dark: 'داكن' }, { system: 'System', light: 'Light', dark: 'Dark' });
 const media = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   $('theme').innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${ICONS[t]}</svg>`;
-  $('theme').setAttribute('aria-label', 'المظهر: ' + NAMES[t]);
+  $('theme').setAttribute('aria-label', L('المظهر: ', 'Theme: ') + NAMES[t]);
   const dark = t === 'dark' || (t === 'system' && media.matches);
   document.querySelector('meta[name=theme-color]').content = dark ? '#000000' : '#FFFFFF';
 }
@@ -192,7 +198,7 @@ c.fillStyle = '#FFF'; c.beginPath(); c.arc(256, 256, 100, 0, Math.PI * 2); c.fil
 const icon = canvas.toDataURL('image/png');
 const base = location.href.split('#')[0];
 const manifest = {
-  name: 'متتبع الصلاة', short_name: 'صلاتي', lang: 'ar',
+  name: L('متتبع الصلاة', 'Prayer Tracker'), short_name: L('صلاتي', 'Prayers'), lang,
   start_url: base + '#k=' + key, scope: new URL('./', base).href,
   display: 'standalone', background_color: '#000000', theme_color: '#000000',
   icons: [{ src: icon, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }]
@@ -214,7 +220,7 @@ function markMonths(ids) {
 }
 function push(id, changes) {
   if (!db) return;
-  fs.setDoc(ref(id), changes, { merge: true }).catch(() => toast('تعذّرت المزامنة'));
+  fs.setDoc(ref(id), changes, { merge: true }).catch(() => toast(L('تعذّرت المزامنة', 'Sync failed')));
   markMonths([id]);
 }
 
@@ -236,7 +242,7 @@ function watch() {
   unsubscribe?.();
   watched = id;
   unsubscribe = fs.onSnapshot(ref(id), { includeMetadataChanges: true }, snap => merge(id, snap),
-    () => { watched = null; toast('تعذّرت المزامنة، تحقق من قواعد Firestore'); });
+    () => { watched = null; toast(L('تعذّرت المزامنة، تحقق من قواعد Firestore', 'Sync failed. Check your Firestore rules')); });
 }
 
 const seen = {};
@@ -252,7 +258,7 @@ function watchIndex() {
 }
 
 async function connect() {
-  if (firebaseConfig.apiKey.startsWith('PASTE')) return toast('المزامنة غير مفعّلة: ألصق إعدادات Firebase');
+  if (firebaseConfig.apiKey.startsWith('PASTE')) return toast(L('المزامنة غير مفعّلة: ألصق إعدادات Firebase', 'Sync is off: paste your Firebase config'));
   try {
     const sdk = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-';
     const [app, store] = await Promise.all([import(sdk + 'app.js'), import(sdk + 'firestore.js')]);
@@ -276,11 +282,11 @@ $('cancel').onclick = () => $('dlg').close();
 
 function setRange(n) {
   let a = Date.parse($('from').value), b = Date.parse($('to').value);
-  if (isNaN(a) || isNaN(b)) return alert('اختر تاريخ البداية والنهاية');
+  if (isNaN(a) || isNaN(b)) return alert(L('اختر تاريخ البداية والنهاية', 'Choose a start and end date'));
   if (a > b) [a, b] = [b, a];
   const count = (b - a) / 864e5 + 1;
-  if (count > 20000) return alert('الفترة طويلة جدًا، تحقق من السنة');
-  if (!confirm(`${n ? 'تسجيل كل الصلوات' : 'مسح الصلوات'} في ${count} يوم؟`)) return;
+  if (count > 20000) return alert(L('الفترة طويلة جدًا، تحقق من السنة', 'Range too long. Check the year'));
+  if (!confirm(n ? L(`تسجيل كل الصلوات في ${count} يوم؟`, `Mark all prayers for ${count} day(s)?`) : L(`مسح الصلوات في ${count} يوم؟`, `Clear prayers for ${count} day(s)?`))) return;
   const t = Date.now(), changes = {};
   for (let x = a; x <= b; x += 864e5) {
     const iso = new Date(x).toISOString().slice(0, 10);
@@ -291,7 +297,7 @@ function setRange(n) {
   save(); render();
   for (const [id, c] of Object.entries(changes)) push(id, c);
   $('dlg').close();
-  toast('تم');
+  toast(L('تم', 'Done'));
 }
 $('fill').onclick = () => setRange(5);
 $('clear').onclick = () => setRange(0);
@@ -308,8 +314,22 @@ $('latest').onclick = () => {
       [{ transform: 'scale(1)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 500, iterations: 2 });
     return;
   }
-  toast('لا توجد صلوات مسجّلة بعد');
+  toast(L('لا توجد صلوات مسجّلة بعد', 'No prayers recorded yet'));
 };
+
+/* Language: Arabic ⇄ English (reloads to apply) */
+document.documentElement.lang = lang;
+document.title = L('متتبع الصلاة', 'Prayer Tracker');
+for (const id of ['dlg', 'toast', 'month']) $(id).dir = L('rtl', 'ltr');
+if (lang === 'en') document.querySelectorAll('[data-en]').forEach(el => el.textContent = el.dataset.en);
+for (const [id, text] of [['prev', L('الشهر السابق', 'Previous month')], ['next', L('الشهر التالي', 'Next month')],
+  ['year', L('الشهر الحالي', 'Current month')], ['month', L('نسخ رابط المزامنة', 'Copy sync link')],
+  ['range', L('تحديد فترة', 'Date range')], ['latest', L('آخر يوم مسجّل', 'Latest checked day')], ['lang', L('English', 'العربية')]]) {
+  $(id).title = text;
+  if (id !== 'year' && id !== 'month') $(id).setAttribute('aria-label', text);
+}
+$('lang').textContent = L('EN', 'ع');
+$('lang').onclick = () => { write('pt-lang', L('en', 'ar')); location.reload(); };
 
 applyTheme(document.documentElement.dataset.theme);
 render();
