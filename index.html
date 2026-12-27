@@ -23,6 +23,20 @@
     padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);-webkit-tap-highlight-color:transparent;user-select:none}
   button{touch-action:manipulation}
   button:focus-visible{outline:2px solid var(--red);outline-offset:2px;border-radius:999px}
+  .wheel{height:200px;overflow-y:auto;scroll-snap-type:y mandatory;padding:80px 0;scrollbar-width:none;
+    -webkit-mask-image:linear-gradient(transparent,#000 35%,#000 65%,transparent);mask-image:linear-gradient(transparent,#000 35%,#000 65%,transparent)}
+  .wheel::-webkit-scrollbar{display:none}
+  .wheel button{display:block;width:100%;height:40px;scroll-snap-align:center;font-size:1.2rem;opacity:.45}
+  .wheel button.on{opacity:1;font-weight:700}
+  #picker{margin:auto auto 0;width:100%;max-width:28rem}
+  #picker[open]{animation:up .25s ease-out}
+  #picker::backdrop{background:rgba(0,0,0,.4)}
+  @keyframes up{from{transform:translateY(100%)}}
+  :root{--amber:#E8930C}
+  #prof{margin:auto auto 0;width:100%;max-width:28rem}
+  #prof::backdrop{background:rgba(0,0,0,.4)}
+  #prof input,#prof select{display:block;width:100%;margin-top:4px;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+  #prof label{display:block;font-size:.85rem;margin-bottom:10px}
 </style>
 </head>
 <body class="min-h-screen">
@@ -44,15 +58,33 @@
     <button id="next" class="w-11 h-11 text-3xl" aria-label="الشهر التالي">›</button>
   </nav>
 
+  <button id="warn" class="block mx-auto mb-3 rounded-full px-4 py-1.5 text-xs font-bold" style="color:var(--amber);background:rgba(232,147,12,.12)"></button>
   <div id="grid" class="grid grid-cols-7 gap-x-1.5 gap-y-1"></div>
   <div id="toast" dir="rtl" role="status" class="fixed bottom-8 inset-x-0 mx-auto w-fit max-w-[90%] rounded-full px-4 py-2 text-sm opacity-0 pointer-events-none transition-opacity" style="background:var(--fg);color:var(--bg)"></div>
 </main>
+
+<dialog id="prof" class="rounded-t-3xl p-5" style="background:var(--bg);color:var(--fg)"></dialog>
+
+<dialog id="picker" class="rounded-t-3xl px-5 pt-3 pb-6" style="background:var(--bg);color:var(--fg);border-top:1px solid var(--line)">
+  <div class="flex justify-between font-bold mb-2" style="color:var(--red)">
+    <button id="pcancel" class="p-2"></button>
+    <button id="pdone" class="p-2"></button>
+  </div>
+  <div class="relative" dir="ltr">
+    <div class="absolute inset-x-0 rounded-xl" style="top:80px;height:40px;background:var(--line)"></div>
+    <div class="relative grid grid-cols-2">
+      <div id="wm" class="wheel" tabindex="0"></div>
+      <div id="wy" class="wheel" tabindex="0"></div>
+    </div>
+  </div>
+</dialog>
 
 <dialog id="dlg" dir="rtl" class="m-auto w-[90%] max-w-xs rounded-2xl p-5 border" style="background:var(--bg);color:var(--fg);border-color:var(--line)">
   <h2 data-en="Date range" class="font-bold text-lg mb-3" style="color:var(--red)">تحديد فترة</h2>
   <label class="block text-sm mb-3"><span data-en="From">من</span><input id="from" type="date" class="block w-full mt-1 p-2 rounded-lg border bg-transparent" style="border-color:var(--line)"></label>
   <label class="block text-sm mb-4"><span data-en="To">إلى</span><input id="to" type="date" class="block w-full mt-1 p-2 rounded-lg border bg-transparent" style="border-color:var(--line)"></label>
   <button id="fill" data-en="Mark all prayers" class="w-full rounded-full py-2 font-bold text-white" style="background:var(--red)">تسجيل كل الصلوات</button>
+  <button id="exempt" data-en="Period / postnatal days" class="w-full rounded-full py-2 mt-2 border border-dashed" style="border-color:var(--done)">أيام حيض / نفاس</button>
   <div class="flex justify-between mt-3 text-sm">
     <button id="clear" data-en="Clear range" class="p-2">مسح الفترة</button>
     <button id="cancel" data-en="Cancel" class="p-2">إلغاء</button>
@@ -60,7 +92,7 @@
 </dialog>
 
 <script type="module">
-/* ====== 1) PASTE YOUR FIREBASE CONFIG HERE ====== */
+/* ====== FIREBASE CONFIG ====== */
 const firebaseConfig = {
   apiKey: "AIzaSyCLf9dHwQog3lUH9lr8Y7dXN8oXoqGzPyI",
   authDomain: "prayer-tracker-d4fa4.firebaseapp.com",
@@ -104,6 +136,46 @@ let data = {};
 try { data = JSON.parse(read('pt-data:' + key)) || {}; } catch {}
 const save = () => write('pt-data:' + key, JSON.stringify(data));
 
+/* Missed-prayer estimate */
+let profile = {};
+try { profile = JSON.parse(read('pt-profile:' + key)) || {}; } catch {}
+const saveProfile = () => write('pt-profile:' + key, JSON.stringify(profile));
+const isoOf = ms => new Date(ms).toISOString().slice(0, 10);
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+
+/* Obligation starts at the first signs; if unknown, at 15 (or 18) lunar years */
+function startIso() {
+  if (!profile.dob) return null;
+  const days = profile.age ? profile.age * 365.2425 : (profile.lim || 15) * 354.367;
+  const start = isoOf(Date.parse(profile.dob) + Math.round(days) * 864e5);
+  return profile.since > start ? profile.since : start;
+}
+function isMissed(iso, start) {
+  if (!start || iso < start || iso >= todayIso()) return false;
+  const rec = data[iso.slice(0, 7)]?.[iso.slice(8)];
+  if (rec?.x) return false;
+  return rec ? rec.n < 5 : !(profile.reg && iso >= profile.reg);
+}
+let oldest = null;
+function renderWarn() {
+  const start = startIso();
+  let days = 0, prayers = 0, earlier = 0;
+  oldest = null;
+  if (start) for (let x = Date.parse(start), end = Date.parse(todayIso()); x < end; x += 864e5) {
+    const iso = isoOf(x);
+    if (!isMissed(iso, start)) continue;
+    oldest ||= iso; days++;
+    const left = 5 - (data[iso.slice(0, 7)]?.[iso.slice(8)]?.n || 0);
+    prayers += left;
+    if (!profile.from || iso < profile.from) earlier += left;
+  }
+  if (profile.sex === 'f') prayers = Math.max(0, Math.round(prayers - earlier * (profile.period ?? 6) / 29.53 - 5 * (profile.births || 0) * (profile.nifas ?? 40)));
+  const num = v => v.toLocaleString('en');
+  $('warn').textContent = !start ? L('تذكيري بالصلوات الفائتة', 'Check for missed prayers')
+    : days ? L(`نحو ${num(prayers)} صلاة غير مسجّلة`, `About ${num(prayers)} prayers not recorded`)
+    : L('لا صلوات فائتة مسجّلة', 'All caught up');
+}
+
 let view = new Date();
 view.setDate(1);
 const monthId = () => `${view.getFullYear()}-${pad(view.getMonth() + 1)}`;
@@ -117,25 +189,30 @@ function render() {
   $('year').textContent = y;
 
   let html = '';
+  const start = startIso();
   for (let d = 1; d <= last.getDate(); d++) {
     const day = pad(d), n = data[id]?.[day]?.n || 0;
     const today = isThisMonth && d === now.getDate();
-    const label = n < 5 && (n > 0 || today) ? PRAYERS[n] : '';
+    const missed = isMissed(`${id}-${day}`, start);
+    const label = n < 5 && (n > 0 || today) ? PRAYERS[n]
+      : missed ? '<i class="block w-1.5 h-1.5 rounded-full mt-1" style="background:var(--amber)"></i>' : '';
     const ring = n === 0 ? '' :
       (n < 5 ? '<circle cx="22" cy="22" r="20.5" fill="none" stroke="var(--line)" stroke-width="2.5"/>' : '') +
       `<circle cx="22" cy="22" r="20.5" fill="none" stroke="var(--red)" stroke-width="2.5" transform="rotate(-90 22 22)"
         ${n < 5 ? `pathLength="100" stroke-dasharray="${n * 20} 100" stroke-linecap="round"` : ''}/>`;
+    const ex = !n && data[id]?.[day]?.x;
     html += `<button data-day="${day}" class="flex flex-col items-center min-w-0"
         aria-label="${d} ${MONTHS[m]}: ${n} ${L('من', 'of')} 5" ${today ? 'aria-current="date"' : ''}>
       <svg viewBox="0 0 44 44" class="w-full max-w-[46px]">
         ${ring}
-        <circle cx="22" cy="22" r="${n ? 17 : 20}" fill="var(--${n === 5 ? 'done' : 'disc'})"/>
-        <text x="22" y="27" text-anchor="middle" font-size="14" font-weight="500" fill="var(--${n === 5 ? 'dnum' : 'num'})">${day}</text>
+        <circle cx="22" cy="22" r="${n ? 17 : 20}" fill="${ex ? 'none' : `var(--${n === 5 ? 'done' : 'disc'})`}" ${ex ? 'stroke="var(--done)" stroke-width="1.5" stroke-dasharray="3 3"' : ''}/>
+        <text x="22" y="27" text-anchor="middle" font-size="14" font-weight="500" fill="var(--${ex ? 'done' : n === 5 ? 'dnum' : 'num'})">${day}</text>
       </svg>
-      <span dir="rtl" class="h-4 text-[11px] leading-4" style="color:var(--red)">${label}</span>
+      <span dir="rtl" class="h-4 text-[11px] leading-4" style="color:var(--${missed ? 'amber' : 'red'})">${label}</span>
     </button>`;
   }
   $('grid').innerHTML = html;
+  renderWarn();
 }
 
 /* Tap: 0 → 1 → 2 → 3 → 4 → 5 → 0 */
@@ -144,7 +221,7 @@ $('grid').addEventListener('click', e => {
   if (!day) return;
   const id = monthId();
   const month = data[id] ||= {};
-  month[day] = { n: ((month[day]?.n || 0) + 1) % 6, t: Date.now() };
+  month[day] = { n: ((month[day]?.n || 0) + 1) % 6, x: 0, t: Date.now() };
   save(); render();
   $('grid').querySelector(`[data-day="${day}"]`).focus({ preventScroll: true });
   push(id, { [day]: month[day] });
@@ -156,7 +233,15 @@ function go(step) {
 }
 $('prev').onclick = () => go(-1);
 $('next').onclick = () => go(1);
-$('year').onclick = () => { view = new Date(); view.setDate(1); go(0); };
+let holdTimer, held = false;
+$('year').onclick = () => {
+  if (held) { held = false; return; }
+  view = new Date(); view.setDate(1); go(0);
+};
+$('year').onpointerdown = () => { held = false; holdTimer = setTimeout(() => { held = true; openPicker(); }, 400); };
+for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
+  $('year').addEventListener(type, () => clearTimeout(holdTimer));
+$('year').oncontextmenu = e => { e.preventDefault(); clearTimeout(holdTimer); held = e.button !== 2; openPicker(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 setInterval(render, 60000);
 
@@ -268,6 +353,11 @@ async function connect() {
     });
     watch();
     watchIndex();
+    fs.onSnapshot(ref('profile'), { includeMetadataChanges: true }, snap => {
+      const remote = snap.data();
+      if (remote && remote.t > (profile.t || 0)) { if (remote.sex && $('wskip')) $('prof').close(); profile = remote; saveProfile(); render(); }
+      else if (!snap.metadata.fromCache && profile.t && (!remote || profile.t > remote.t)) pushProfile();
+    });
   } catch {
     addEventListener('online', () => location.reload(), { once: true });
   }
@@ -277,22 +367,22 @@ async function connect() {
 const svg = p => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 $('range').innerHTML = svg('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4M8 15h8"/>');
 $('latest').innerHTML = svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/>');
-$('range').onclick = () => $('dlg').showModal();
+$('range').onclick = () => { $('exempt').hidden = profile.sex !== 'f'; $('dlg').showModal(); };
 $('cancel').onclick = () => $('dlg').close();
 
-function setRange(n) {
+function setRange(n, x = 0) {
   let a = Date.parse($('from').value), b = Date.parse($('to').value);
   if (isNaN(a) || isNaN(b)) return alert(L('اختر تاريخ البداية والنهاية', 'Choose a start and end date'));
   if (a > b) [a, b] = [b, a];
   const count = (b - a) / 864e5 + 1;
   if (count > 20000) return alert(L('الفترة طويلة جدًا، تحقق من السنة', 'Range too long. Check the year'));
-  if (!confirm(n ? L(`تسجيل كل الصلوات في ${count} يوم؟`, `Mark all prayers for ${count} day(s)?`) : L(`مسح الصلوات في ${count} يوم؟`, `Clear prayers for ${count} day(s)?`))) return;
+  if (!confirm(x ? L(`تعليم ${count} يوم كأيام حيض أو نفاس؟`, `Mark ${count} day(s) as period / postnatal?`) : n ? L(`تسجيل كل الصلوات في ${count} يوم؟`, `Mark all prayers for ${count} day(s)?`) : L(`مسح الصلوات في ${count} يوم؟`, `Clear prayers for ${count} day(s)?`))) return;
   const t = Date.now(), changes = {};
   for (let x = a; x <= b; x += 864e5) {
     const iso = new Date(x).toISOString().slice(0, 10);
     const id = iso.slice(0, 7), day = iso.slice(8);
-    if (!n && !data[id]?.[day]?.n && !db) continue;
-    (data[id] ||= {})[day] = (changes[id] ||= {})[day] = { n, t };
+    if (!n && !x && !data[id]?.[day] && !db) continue;
+    (data[id] ||= {})[day] = (changes[id] ||= {})[day] = { n, x, t };
   }
   save(); render();
   for (const [id, c] of Object.entries(changes)) push(id, c);
@@ -301,6 +391,7 @@ function setRange(n) {
 }
 $('fill').onclick = () => setRange(5);
 $('clear').onclick = () => setRange(0);
+$('exempt').onclick = () => setRange(0, 1);
 
 /* Jump to the most recent date that has any prayer checked */
 $('latest').onclick = () => {
@@ -323,13 +414,126 @@ document.title = L('متتبع الصلاة', 'Prayer Tracker');
 for (const id of ['dlg', 'toast', 'month']) $(id).dir = L('rtl', 'ltr');
 if (lang === 'en') document.querySelectorAll('[data-en]').forEach(el => el.textContent = el.dataset.en);
 for (const [id, text] of [['prev', L('الشهر السابق', 'Previous month')], ['next', L('الشهر التالي', 'Next month')],
-  ['year', L('الشهر الحالي', 'Current month')], ['month', L('نسخ رابط المزامنة', 'Copy sync link')],
+  ['year', L('اضغط للشهر الحالي، واضغط مطولًا لاختيار تاريخ', 'Tap for this month, hold to choose a date')], ['month', L('نسخ رابط المزامنة', 'Copy sync link')],
   ['range', L('تحديد فترة', 'Date range')], ['latest', L('آخر يوم مسجّل', 'Latest checked day')], ['lang', L('English', 'العربية')]]) {
   $(id).title = text;
   if (id !== 'year' && id !== 'month') $(id).setAttribute('aria-label', text);
 }
 $('lang').textContent = L('EN', 'ع');
 $('lang').onclick = () => { write('pt-lang', L('en', 'ar')); location.reload(); };
+
+/* iOS-style month / year wheel */
+const selected = el => Math.max(0, Math.min(el.children.length - 1, Math.round(el.scrollTop / 40)));
+const mark = el => [...el.children].forEach((c, i) => c.classList.toggle('on', i === selected(el)));
+let firstYear;
+function fill(el, items) {
+  el.innerHTML = items.map(x => `<button tabindex="-1">${x}</button>`).join('');
+}
+for (const el of [$('wm'), $('wy')]) {
+  el.addEventListener('scroll', () => mark(el), { passive: true });
+  el.addEventListener('click', e => {
+    const i = [...el.children].indexOf(e.target);
+    if (i >= 0) el.scrollTo({ top: i * 40, behavior: 'smooth' });
+  });
+}
+const openPicker = () => {
+  if ($('picker').open) return;
+  firstYear = view.getFullYear() - 100;
+  fill($('wm'), MONTHS);
+  fill($('wy'), Array.from({ length: 201 }, (_, i) => firstYear + i));
+  $('picker').showModal();
+  $('wm').scrollTop = view.getMonth() * 40;
+  $('wy').scrollTop = 100 * 40;
+  mark($('wm')); mark($('wy'));
+};
+$('pcancel').textContent = L('إلغاء', 'Cancel');
+$('pdone').textContent = L('تم', 'Done');
+$('pcancel').onclick = () => $('picker').close();
+$('pdone').onclick = () => {
+  view.setFullYear(firstYear + selected($('wy')), selected($('wm')), 1);
+  $('picker').close();
+  go(0);
+};
+$('picker').onclick = e => { if (e.target === $('picker') && e.offsetY < 0) $('picker').close(); };
+
+/* Questions sheet */
+function pushProfile() { if (db) fs.setDoc(ref('profile'), profile).catch(() => toast(L('تعذّرت المزامنة', 'Sync failed'))); }
+const commit = next => {
+  profile = { ...next, from: profile.from || todayIso(), t: Date.now() };
+  write('pt-asked', '1'); saveProfile(); pushProfile(); render(); $('prof').close();
+};
+const field = (label, input) => `<label>${label}${input}</label>`;
+
+function openProfile(p) {
+  const f = p.sex === 'f', g = (male, female) => f ? female : male;
+  const opt = L(g('اختياري، اتركه إن لم تتذكر', 'اختياري، اتركيه إن لم تتذكري'), "optional, skip if you don't remember");
+  const signs = L(g('عمرك عند أول علامة بلوغ (احتلام أو شعر العانة)', 'عمرك عند أول علامة بلوغ (حيض أو احتلام أو شعر العانة)'),
+    g('Age at first sign of puberty (wet dream or pubic hair)', 'Age at first sign of puberty (period, wet dream or pubic hair)'));
+  const limits = [[15, L('15 سنة قمرية (الجمهور)', '15 lunar years (majority)')],
+    ...(f ? [[17, L('17 سنة قمرية (أبو حنيفة)', '17 lunar years (Abu Hanifa)')]] : []),
+    [18, L(g('18 سنة قمرية (المالكية وأبو حنيفة)', '18 سنة قمرية (المشهور عند المالكية)'), g('18 lunar years (Maliki, Abu Hanifa)', '18 lunar years (main Maliki view)'))]];
+  $('prof').dir = L('rtl', 'ltr');
+  $('prof').innerHTML =
+    field(L('الجنس', 'I am'), `<select id="sex"><option value="m">${L('ذكر', 'Male')}</option><option value="f">${L('أنثى', 'Female')}</option></select>`) +
+    field(L('تاريخ الميلاد', 'Date of birth'), `<input id="dob" type="date" min="1900-01-01" max="${todayIso()}" value="${p.dob || ''}">`) +
+    field(`${signs} · ${opt}`, `<input id="age" type="number" min="9" max="18" step="0.5" value="${p.age || ''}">`) +
+    field(L(g('إن لم تتذكر، احسب من', 'إن لم تتذكري، احسبي من'), "If you don't remember, count from"), `<select id="lim">${limits.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`) +
+    (f ? field(L('متوسط أيام الحيض شهريًا', 'Average period days per month'), `<input id="period" type="number" min="0" max="15" value="${p.period ?? 6}">`) +
+      field(L('عدد الولادات بعد البلوغ', 'Births since puberty'), `<input id="births" type="number" min="0" max="20" value="${p.births || 0}">`) +
+      field(L('أيام النفاس في كل ولادة', 'Days of postnatal bleeding per birth'), `<input id="nifas" type="number" min="0" max="60" value="${p.nifas ?? 40}">`) : '') +
+    field(`${L(g('تاريخ إسلامك إن أسلمت لاحقًا', 'تاريخ إسلامك إن أسلمتِ لاحقًا'), 'Date you became Muslim, if later')} · ${opt}`, `<input id="since" type="date" value="${p.since || ''}">`) +
+    field(`${L(g('منذ متى تحافظ على الصلوات الخمس؟', 'منذ متى تحافظين على الصلوات الخمس؟'), 'Since when have you prayed all five regularly?')} · ${opt}`, `<input id="reg" type="date" value="${p.reg || ''}">`) +
+    `<p class="text-xs opacity-60 mb-3">${L(g('هذا تقدير فقط. استشر عالمًا تثق به في القضاء.', 'هذا تقدير فقط، وأيام الحيض والنفاس لا تُقضى. استشيري من تثقين بعلمه في القضاء.'), 'This is only an estimate. Ask a scholar you trust about making up prayers.')}</p>
+    <button id="psave" class="w-full rounded-full py-2 font-bold text-white" style="background:var(--red)">${L('حفظ', 'Save')}</button>
+    <div class="flex justify-between text-sm mt-2">
+      <button id="pold" class="p-2" style="color:var(--amber)" ${oldest ? '' : 'hidden'}>${L('أقدم يوم', 'Oldest day')}</button>
+      <button id="pdel" class="p-2">${L('حذف بياناتي', 'Delete my details')}</button>
+      <button id="pclose" class="p-2">${L('إغلاق', 'Close')}</button>
+    </div>`;
+  $('sex').value = p.sex || 'm';
+  $('lim').value = limits.some(([v]) => v === p.lim) ? p.lim : 15;
+  const draft = () => ({
+    ...p, sex: $('sex').value, dob: $('dob').value, age: +$('age').value || null, lim: +$('lim').value, since: $('since').value, reg: $('reg').value,
+    ...($('period') && { period: Math.min(15, Math.max(0, +$('period').value)), births: Math.max(0, +$('births').value), nifas: Math.min(60, Math.max(0, +$('nifas').value)) })
+  });
+  $('sex').onchange = () => openProfile(draft());
+  $('psave').onclick = () => {
+    const d = draft();
+    if (!d.dob || d.dob < '1900-01-01' || d.dob > todayIso()) return alert(L('تاريخ الميلاد غير صحيح', 'Enter a valid date of birth'));
+    if (d.age && (d.age < 9 || d.age > 18)) return alert(L('العمر بين 9 و18', 'Age must be between 9 and 18'));
+    commit(d);
+  };
+  $('pdel').onclick = () => { if (confirm(L('حذف البيانات؟', 'Delete your details?'))) commit({}); };
+  $('pclose').onclick = () => $('prof').close();
+  $('pold').onclick = () => {
+    const [y, m] = oldest.split('-').map(Number);
+    view.setFullYear(y, m - 1, 1); $('prof').close(); go(0);
+  };
+  if (!$('prof').open) $('prof').showModal();
+}
+$('warn').onclick = () => profile.sex ? openProfile(profile) : welcome();
+
+function welcome() {
+  $('prof').dir = L('rtl', 'ltr');
+  $('prof').innerHTML = `
+    <div class="flex justify-between items-center mb-3"><h2 class="font-bold text-lg">${L('أهلًا بك', 'Welcome')}</h2><button id="wlang" class="p-2 font-bold">${L('EN', 'ع')}</button></div>
+    ${field(L('تاريخ الميلاد (اختياري)', 'Date of birth (optional)'), `<input id="wdob" type="date" min="1900-01-01" max="${todayIso()}" value="${profile.dob || ''}">`)}
+    <div class="grid grid-cols-2 gap-3 my-3">
+      <button data-sex="m" class="rounded-2xl py-4 font-bold border" style="border-color:var(--line)">${L('ذكر', 'Male')}</button>
+      <button data-sex="f" class="rounded-2xl py-4 font-bold border" style="border-color:var(--line)">${L('أنثى', 'Female')}</button>
+    </div>
+    <button id="wskip" class="w-full p-2 text-sm opacity-60">${L('تخطي', 'Skip')}</button>`;
+  $('wlang').onclick = () => $('lang').click();
+  $('wskip').onclick = () => { write('pt-asked', '1'); $('prof').close(); };
+  $('prof').querySelectorAll('[data-sex]').forEach(btn => btn.onclick = () => {
+    const dob = $('wdob').value, next = { ...profile, sex: btn.dataset.sex, dob };
+    commit(next);
+    if (dob) openProfile(profile);
+  });
+  if (!$('prof').open) $('prof').showModal();
+}
+const maybeAsk = () => { if (!profile.sex && !read('pt-asked') && !document.querySelector('dialog[open]')) welcome(); };
+setTimeout(maybeAsk, 3000);   // wait for synced details first
 
 applyTheme(document.documentElement.dataset.theme);
 render();

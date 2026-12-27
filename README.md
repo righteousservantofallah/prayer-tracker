@@ -1,6 +1,6 @@
 # متتبع الصلاة · Prayer Tracker
 
-A minimalist Arabic web app for tracking the five daily prayers. It shows a calendar, one circle per day, and nothing else.
+A minimalist Arabic and English web app for tracking the five daily prayers. It shows a calendar, one circle per day, and nothing else.
 
 ## Features
 
@@ -10,7 +10,10 @@ A minimalist Arabic web app for tracking the five daily prayers. It shows a cale
 - **Latest checked day.** Jump straight to the last day you recorded.
 - **Sync without an account.** A private link keeps your devices up to date.
 - **Works offline.** Changes are saved on the device and synced later.
+- **Missed-prayer estimate.** Optional. Enter your date of birth and unrecorded days get a small amber dot.
+- **Male and female settings.** Chosen on first launch and changeable later. Women can mark period and postnatal days, which are not counted as missed.
 - **Light, dark or system theme.**
+- **Arabic or English.** Switch with the **EN / ع** button.
 
 ## Benefits
 
@@ -35,6 +38,7 @@ It does **not** show prayer times, send reminders or find the qibla.
 | Record a prayer | Tap the day's circle |
 | Fix a mistake | Keep tapping: after 5/5 the day returns to 0/5 |
 | Change month | `<` or `>` |
+| Jump to any month and year | Press and hold the year (or right-click it), scroll, then **Done** |
 | Return to the current month | Tap the year |
 | Copy your sync link | Tap the month name |
 | Change theme | Sun icon |
@@ -75,6 +79,8 @@ Menu names can differ between versions. For offline use, open the app twice whil
 5. Go to **Settings → Pages**, choose **main** and **/ (root)**, and save.
 
 ## Privacy
+
+- If you use the missed-prayer estimate, your answers (including date of birth) are saved on your device and synced to the Firebase project.
 
 - Your sync link works like a password. Anyone who has it can read and change your tracker.
 - Keep a private copy of it. There is no account recovery.
